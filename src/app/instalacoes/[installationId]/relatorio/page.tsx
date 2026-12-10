@@ -10,6 +10,9 @@ import { ReadinessGauge, ReadinessLine } from "@/components/ReadinessGauge";
 import { resolveLang } from "@/lib/lang";
 import { shortTitle } from "@/lib/short-titles";
 import { InfoTip } from "@/components/InfoTip";
+import { computeCriteriaReport } from "@/lib/criteria-report";
+import { CriteriaStatusNote, CriteriaSummaryTable, PrincipleCriteriaTables } from "@/components/CriteriaReport";
+import { updateCycleSettings } from "../requisitos/actions";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +29,7 @@ export default async function RelatorioPage({
   const lang = await resolveLang(langParam);
   const report = await computeInstallationReport(installationId, cycleParam, lang);
   const { installation, cycle } = report;
+  const criteriaReport = await computeCriteriaReport(installation.id, cycle.id, lang);
 
   const levelHref = (level: "resumido" | "completo") => {
     const qs = new URLSearchParams();
@@ -74,6 +78,37 @@ export default async function RelatorioPage({
           </div>
           <PrintButton autoPrint={print === "1"} lang={lang} />
         </div>
+        {report.isLatestCycle && (
+          <form
+            action={updateCycleSettings}
+            className="mt-3 flex flex-wrap items-end gap-3 rounded-2xl border border-mineral-200/80 bg-white px-6 py-4 text-xs shadow-[var(--shadow-card)]"
+          >
+            <input type="hidden" name="installationId" value={installation.id} />
+            <label className="flex flex-col gap-1 font-medium text-mineral-600">
+              {lang === "en" ? "Information cut-off date" : "Data de corte das informações"}
+              <input
+                type="date"
+                name="informationCutoff"
+                defaultValue={cycle.informationCutoff ? cycle.informationCutoff.toISOString().slice(0, 10) : ""}
+                className="rounded-lg border border-mineral-200 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1 font-medium text-mineral-600">
+              {lang === "en" ? "Language of the AI assessment" : "Idioma da avaliação da IA"}
+              <select
+                name="assessmentLanguage"
+                defaultValue={cycle.assessmentLanguage}
+                className="rounded-lg border border-mineral-200 px-2 py-1.5 text-sm"
+              >
+                <option value="en">English</option>
+                <option value="pt">Português</option>
+              </select>
+            </label>
+            <button type="submit" className="btn-primary rounded-lg px-3 py-2 font-medium">
+              {lang === "en" ? "Save" : "Salvar"}
+            </button>
+          </form>
+        )}
       </div>
 
       {/* Capa */}
@@ -135,6 +170,13 @@ export default async function RelatorioPage({
         </Section>
 
         <Section index={next()} title={lang === "en" ? "Compliance percentages" : "Percentuais de atendimento"}>
+          {report.analyzedCount > report.validatedCount && (
+            <p className="mb-2 rounded-lg border border-state-warn-line bg-state-warn-soft px-3 py-2 text-xs text-mineral-900">
+              {lang === "en"
+                ? `Includes ${report.analyzedCount - report.validatedCount} AI suggestion(s) not yet validated by a reviewer. The structure list and the comparison count only validated requirements.`
+                : `Inclui ${report.analyzedCount - report.validatedCount} sugestão(ões) da IA ainda não validada(s) por um revisor. A lista de estruturas e a comparação contam só os requisitos validados.`}
+            </p>
+          )}
           <table className="w-full text-sm">
             <tbody className="divide-y divide-mineral-100 print:divide-mineral-300">
               <Row label="Atendimento geral" value={report.overallCompliance !== null ? `${report.overallCompliance}%` : "—"} />
@@ -159,6 +201,25 @@ export default async function RelatorioPage({
             </tbody>
           </table>
         </Section>
+
+        <Section index={next()} title={lang === "en" ? "GISTM gap analysis — summary by principle" : "Gap Analysis do GISTM — resumo por princípio"}>
+          <CriteriaStatusNote
+            validated={criteriaReport.validated}
+            total={criteriaReport.overall.total}
+            pending={criteriaReport.overall.pending}
+            cutoff={cycle.informationCutoff}
+            lang={lang}
+          />
+          <CriteriaSummaryTable principles={criteriaReport.principles} overall={criteriaReport.overall} lang={lang} />
+        </Section>
+
+        {completo && (
+          <Section index={next()} title={lang === "en" ? "GISTM gap analysis — results per criterion" : "Gap Analysis do GISTM — resultado por critério"}>
+            {criteriaReport.principles.map((p) => (
+              <PrincipleCriteriaTables key={p.number} principle={p} lang={lang} />
+            ))}
+          </Section>
+        )}
 
         {report.previousCycleComparison && (
           <Section index={next()} title={lang === "en" ? "Comparison with the previous cycle" : "Comparação com o ciclo anterior"}>

@@ -48,6 +48,26 @@ model Requirement {
   evidences        Evidence[]
   assessments      Assessment[]
   externalAnalyses ExternalAnalysis[]
+  criteria         RequirementCriterion[]
+}
+
+// Critérios auditáveis (a, b, c…) de cada requisito, conforme os protocolos
+// de conformidade do GISTM. Uma Gap Analysis classifica cada critério; o
+// requisito é a consolidação dos seus critérios (218 no total).
+model RequirementCriterion {
+  id            String      @id @default(cuid())
+  requirementId String
+  requirement   Requirement @relation(fields: [requirementId], references: [id])
+  label         String
+  text          String
+  textPt        String?
+  // Exemplos de evidência do protocolo do ICMM (o que demonstra o atendimento).
+  examplesPt    String?
+  examplesEn    String?
+
+  assessments CriterionAssessment[]
+
+  @@unique([requirementId, label])
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +150,14 @@ model Installation {
   gistmConsequence     String?           // BAIXA | SIGNIFICATIVA | ALTA | MUITO_ALTA | EXTREMA
   zasCommunity         Boolean?          // há comunidade na Zona de Autossalvamento?
 
+  // Perfil GISTM: define quais critérios se aplicam (criterion-applicability.ts).
+  // null = não informado; aí a IA decide pela documentação.
+  plannedExpansion     Boolean?          // alteamento/ampliação prevista ou em execução
+  indigenousPeople     Boolean?          // povos indígenas ou tribais potencialmente afetados
+  credibleFlowFailure  Boolean?          // há cenário plausível de ruptura com fluxo
+  catastrophicFailure  Boolean?          // já houve ruptura catastrófica
+  eorInHouse           Boolean?          // EoR é do quadro do Operador (exige DOR)
+
   documents        DocumentFile[]
   assessments      Assessment[]
   cycles           Cycle[]
@@ -186,6 +214,11 @@ model Cycle {
   installation   Installation @relation(fields: [installationId], references: [id])
   startedAt      DateTime @default(now())
   closedAt       DateTime?
+  // Data de corte: a avaliação considera só as informações recebidas até
+  // esta data, e o relatório informa isso.
+  informationCutoff DateTime?
+  // Idioma em que a IA escreve evidência, lacuna e ação ("en" ou "pt").
+  assessmentLanguage String @default("en")
 
   assessments Assessment[]
 
@@ -325,10 +358,42 @@ model Assessment {
   auditLogs AuditLog[]
   comments  Comment[]
   revisions AssessmentRevision[]
+  criteria  CriterionAssessment[]
 
   @@unique([requirementId, installationId, cycleId])
   @@index([installationId])
   @@index([installationId, cycleId])
+}
+
+// Avaliação de um critério (a, b, c…) do requisito, no formato de uma Gap
+// Analysis: nível de conformidade, evidência (com a fonte), lacuna e ação
+// requerida. A IA sugere (campos ai*); uma pessoa valida (campos final*).
+model CriterionAssessment {
+  id           String               @id @default(cuid())
+  assessmentId String
+  assessment   Assessment           @relation(fields: [assessmentId], references: [id])
+  criterionId  String
+  criterion    RequirementCriterion @relation(fields: [criterionId], references: [id])
+
+  aiClassification FinalClassification?
+  aiEvidence       String?
+  aiGap            String?
+  aiAction         String?
+
+  finalClassification FinalClassification?
+  finalEvidence       String?
+  finalGap            String?
+  finalAction         String?
+
+  status     ReviewStatus @default(SUGESTAO_IA)
+  reviewedBy String?
+  reviewedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([assessmentId, criterionId])
+  @@index([assessmentId])
 }
 
 // Comentários/discussão por requisito (item 12 da proposta) — um mural de

@@ -9,27 +9,31 @@ import { ClassificationIcon, CriticalityBars, StatusLegend } from "@/components/
 import { PageHeader, PageBody, Card, EmptyState } from "@/components/ui";
 import { CycleSwitcher } from "@/components/CycleSwitcher";
 import { SubmitButton } from "@/components/SubmitButton";
+import { ResetAiForm } from "@/components/ResetAiForm";
+import { auth } from "@/auth";
 import { CriticalityInfo, ClassificationInfo, InfoTip } from "@/components/InfoTip";
 import { FilterGroup, FilterPanel, ClearFilters, paramValues, type SearchParamsRecord } from "@/components/FilterChips";
 import { runAiSimulationForAll, runAiForNewDocuments } from "./actions";
 import { latestIncrementalSummary } from "@/lib/incremental-analysis";
+import { isAutoNotApplicable } from "@/lib/applicability";
 import type { FinalClassification, GapCriticality } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
 
-const CLASSIFICATION_OPTIONS: { value: string; label: string; dot: string }[] = [
-  { value: "ATENDE_TOTALMENTE", label: "Meets", dot: "bg-state-ok" },
-  { value: "ATENDE_PARCIALMENTE", label: "Partial", dot: "bg-status-warn" },
-  { value: "NAO_ATENDE", label: "Does not meet", dot: "bg-state-bad" },
-  { value: "NAO_SE_APLICA", label: "Not applicable", dot: "bg-mineral-300" },
-  { value: "NAO_AVALIADO", label: "Not analyzed", dot: "bg-mineral-200" },
+// Rótulos dos filtros no idioma escolhido (antes ficavam sempre em inglês).
+const CLASSIFICATION_OPTIONS = (lang: "pt" | "en"): { value: string; label: string; dot: string }[] => [
+  { value: "ATENDE_TOTALMENTE", label: lang === "en" ? "Meets" : "Atende", dot: "bg-state-ok" },
+  { value: "ATENDE_PARCIALMENTE", label: lang === "en" ? "Partial" : "Parcial", dot: "bg-status-warn" },
+  { value: "NAO_ATENDE", label: lang === "en" ? "Does not meet" : "Não atende", dot: "bg-state-bad" },
+  { value: "NAO_SE_APLICA", label: lang === "en" ? "Not applicable" : "Não se aplica", dot: "bg-mineral-300" },
+  { value: "NAO_AVALIADO", label: lang === "en" ? "Not analyzed" : "Sem análise", dot: "bg-mineral-200" },
 ];
 
-const CRITICALITY_OPTIONS: { value: string; label: string; dot: string }[] = [
-  { value: "ALTA", label: "High", dot: "bg-state-bad" },
-  { value: "MEDIA", label: "Medium", dot: "bg-status-warn" },
-  { value: "BAIXA", label: "Low", dot: "bg-state-ok" },
-  { value: "NAO_SE_APLICA", label: "No gap", dot: "bg-mineral-300" },
+const CRITICALITY_OPTIONS = (lang: "pt" | "en"): { value: string; label: string; dot: string }[] => [
+  { value: "ALTA", label: lang === "en" ? "High" : "Alta", dot: "bg-state-bad" },
+  { value: "MEDIA", label: lang === "en" ? "Medium" : "Média", dot: "bg-status-warn" },
+  { value: "BAIXA", label: lang === "en" ? "Low" : "Baixa", dot: "bg-state-ok" },
+  { value: "NAO_SE_APLICA", label: lang === "en" ? "No gap" : "Sem gap", dot: "bg-mineral-300" },
 ];
 
 const FILTER_KEYS = ["p", "cls", "crit", "st", "q", "theme"];
@@ -49,6 +53,8 @@ export default async function RequisitosPage({
   const lang = await resolveLang(str("lang"));
   const pick = (pt: string, en: string | null | undefined) => (lang === "en" ? en ?? pt : pt);
 
+  const session = await auth();
+  const isAdmin = session?.user?.role === "ADMIN";
   const { installation, cycle, allCycles, isLatestCycle } = await getInstallationContext(
     installationId,
     cycleParam
@@ -80,23 +86,22 @@ export default async function RequisitosPage({
   const selSt = paramValues(sp, "st");
   const query = q.trim().toLowerCase();
 
-  // Busca também no conteúdo das evidências vinculadas.
+  // Busca também no conteúdo das evidências vinculadas, filtrada no banco
+  // (antes o texto inteiro do documento vinha uma vez para cada evidência).
   let requirementIdsMatchingContent = new Set<string>();
   if (query) {
     const evidences = await prisma.evidence.findMany({
-      where: { document: { installationId: installation.id } },
-      select: { requirementId: true, excerpt: true, document: { select: { extractedText: true, title: true } } },
+      where: {
+        document: { installationId: installation.id },
+        OR: [
+          { excerpt: { contains: query, mode: "insensitive" } },
+          { document: { title: { contains: query, mode: "insensitive" } } },
+          { document: { extractedText: { contains: query, mode: "insensitive" } } },
+        ],
+      },
+      select: { requirementId: true },
     });
-    requirementIdsMatchingContent = new Set(
-      evidences
-        .filter(
-          (e) =>
-            e.excerpt.toLowerCase().includes(query) ||
-            e.document.title.toLowerCase().includes(query) ||
-            (e.document.extractedText ?? "").toLowerCase().includes(query)
-        )
-        .map((e) => e.requirementId)
-    );
+    requirementIdsMatchingContent = new Set(evidences.map((e) => e.requirementId));
   }
 
   const themes = principles.flatMap((p) => p.themes);
@@ -120,8 +125,16 @@ export default async function RequisitosPage({
   };
 
   const validatedCount = assessments.filter((a) => a.status === "VALIDADO").length;
-  const aiCount = assessments.filter((a) => a.aiClassification !== null).length;
-  const pendingValidation = assessments.filter((a) => a.status === "EM_REVISAO").length;
+  // Sugestões feitas pela IA. As marcações automáticas de "Não se aplica"
+  // (regras de fase, pós-ruptura e perfil) não contam: elas existem desde o
+  // cadastro e escondiam o botão "Rodar análise da IA".
+  const aiCount = assessments.filter((a) => a.aiClassification !== null && !isAutoNotApplicable(a.aiJustification)).length;
+  // "Para validar" = tem sugestão e ainda não foi validado; a mesma regra do
+  // filtro abaixo (antes o topo e o filtro davam números diferentes).
+  const pendingValidation = allRequirements.filter((r) => {
+    const e = effective(r.id);
+    return !e.validated && e.cls !== null;
+  }).length;
   const reviewCount = assessments.filter((a) => a.reviewFlag).length;
 
   const matches = (reqId: string, code: string, title: string, titleEn: string | null, themeId: string, themeNumber: number, opts: { skip?: string } = {}) => {
@@ -139,7 +152,8 @@ export default async function RequisitosPage({
     const matchesSt =
       opts.skip === "st" ||
       selSt.length === 0 ||
-      selSt.includes(e.validated ? "validado" : "pendente") ||
+      (e.validated && selSt.includes("validado")) ||
+      (!e.validated && e.cls !== null && selSt.includes("pendente")) ||
       (e.review && selSt.includes("rever"));
     return matchesQuery && matchesTheme && matchesP && matchesCls && matchesCrit && matchesSt;
   };
@@ -372,7 +386,7 @@ export default async function RequisitosPage({
             paramKey="st"
             params={sp}
             options={[
-              { value: "pendente", label: lang === "en" ? "To validate" : "Para validar", count: countWhere("st", (id) => !effective(id).validated) },
+              { value: "pendente", label: lang === "en" ? "To validate" : "Para validar", count: countWhere("st", (id) => !effective(id).validated && effective(id).cls !== null) },
               { value: "validado", label: lang === "en" ? "Validated" : "Validados", count: countWhere("st", (id) => effective(id).validated) },
               ...(reviewCount > 0
                 ? [{ value: "rever", label: lang === "en" ? "Review" : "Rever", dot: "bg-status-warn", count: countWhere("st", (id) => effective(id).review) }]
@@ -396,7 +410,7 @@ export default async function RequisitosPage({
               paramKey="cls"
               params={sp}
               info={<ClassificationInfo />}
-              options={CLASSIFICATION_OPTIONS.map((o) => ({
+              options={CLASSIFICATION_OPTIONS(lang).map((o) => ({
                 ...o,
                 count: countWhere("cls", (id) => (effective(id).cls ?? "NAO_AVALIADO") === o.value),
               }))}
@@ -406,7 +420,7 @@ export default async function RequisitosPage({
               paramKey="crit"
               params={sp}
               info={<CriticalityInfo />}
-              options={CRITICALITY_OPTIONS.map((o) => ({
+              options={CRITICALITY_OPTIONS(lang).map((o) => ({
                 ...o,
                 count: countWhere("crit", (id) => effective(id).crit === o.value),
               }))}
@@ -419,7 +433,7 @@ export default async function RequisitosPage({
           <p className="text-xs font-medium text-mineral-600">
             {visibleCount}/{totalRequirements}
           </p>
-          <StatusLegend />
+          <StatusLegend lang={lang} />
         </div>
 
         {visibleThemes.length === 0 ? (
@@ -448,7 +462,7 @@ export default async function RequisitosPage({
                           className="flex items-center gap-3 px-5 py-2.5 hover:bg-mineral-50"
                           title={pick(req.title, req.titleEn)}
                         >
-                          <ClassificationIcon value={e.cls} validated={e.validated} />
+                          <ClassificationIcon value={e.cls} validated={e.validated} lang={lang} />
                           <span className="w-10 shrink-0 font-mono text-xs tabular-nums text-mineral-500">{req.code}</span>
                           <span className="min-w-0 flex-1 truncate text-sm font-medium text-mineral-800">
                             {shortTitle(req.code, pick(req.title, req.titleEn), lang)}
@@ -462,7 +476,7 @@ export default async function RequisitosPage({
                               Rever
                             </span>
                           )}
-                          <CriticalityBars value={e.crit} muted />
+                          <CriticalityBars value={e.crit} muted lang={lang} />
                         </Link>
                       </li>
                     );
@@ -471,6 +485,11 @@ export default async function RequisitosPage({
               </Card>
             ))}
           </div>
+        )}
+
+        {/* Zerar a avaliação da IA da estrutura inteira: só administrador. */}
+        {isLatestCycle && isAdmin && aiCount > 0 && (
+          <ResetAiForm scope="installation" installationId={installation.id} lang={lang} />
         )}
       </PageBody>
     </div>

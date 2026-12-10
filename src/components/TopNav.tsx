@@ -115,7 +115,9 @@ export function TopNav({
       </div>
 
       <nav className="border-b border-mineral-200 bg-white" aria-label="Seções da estrutura">
-        <div className="content-shell flex gap-1 overflow-x-auto">
+        {/* Quebra em mais de uma linha em telas estreitas: com rolagem horizontal,
+            as últimas abas ("Normas e prazos", "Dados da estrutura") ficavam escondidas. */}
+        <div className="content-shell flex flex-wrap gap-x-1">
           {TABS.map(({ href, label, icon: Icon }) => {
             const on = ativo(href);
             return (
@@ -124,7 +126,7 @@ export function TopNav({
                 href={href}
                 aria-current={on ? "page" : undefined}
                 className={clsx(
-                  "flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors",
+                  "flex shrink-0 items-center gap-2 border-b-2 px-2.5 py-2.5 text-sm font-medium transition-colors sm:px-3 sm:py-3",
                   on
                     ? "border-accent-600 text-brand-800"
                     : "border-transparent text-mineral-600 hover:border-mineral-300 hover:text-mineral-900"

@@ -128,15 +128,18 @@ export function CriticalityBars({
   alta,
   media,
   baixa,
+  lang = "pt",
 }: {
   alta: number;
   media: number;
   baixa: number;
+  lang?: "pt" | "en";
 }) {
+  const en = lang === "en";
   const items: RankedBarItem[] = [
-    { key: "alta", label: "Criticidade alta", value: alta },
-    { key: "media", label: "Criticidade média", value: media },
-    { key: "baixa", label: "Criticidade baixa", value: baixa },
+    { key: "alta", label: en ? "High criticality" : "Criticidade alta", value: alta },
+    { key: "media", label: en ? "Medium criticality" : "Criticidade média", value: media },
+    { key: "baixa", label: en ? "Low criticality" : "Criticidade baixa", value: baixa },
   ];
   const max = Math.max(alta, media, baixa, 1);
   const colors = [STATUS_COLORS.critical, STATUS_COLORS.warning, STATUS_COLORS.good];

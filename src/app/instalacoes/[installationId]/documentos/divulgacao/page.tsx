@@ -24,6 +24,7 @@ export default async function DisclosurePackagePage({
   const documents = await prisma.documentFile.findMany({
     where: { installationId: installation.id, confidentiality: "PUBLICO", disclosureApproved: true },
     orderBy: [{ targetAudience: "asc" }, { title: "asc" }],
+    omit: { extractedText: true },
   });
 
   const groups = new Map<string, typeof documents>();

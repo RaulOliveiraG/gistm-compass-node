@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { TOPICS, THEMES, REQUIREMENTS } from "./gistm-content";
+import { CRITERIA } from "./gistm-criteria";
 
 const prisma = new PrismaClient();
 
@@ -26,11 +27,13 @@ async function main() {
   await prisma.assessmentRevision.deleteMany();
   await prisma.justificationTemplate.deleteMany();
   await prisma.auditLog.deleteMany();
+  await prisma.criterionAssessment.deleteMany();
   await prisma.action.deleteMany();
   await prisma.evidence.deleteMany();
   await prisma.assessment.deleteMany();
   await prisma.externalAnalysis.deleteMany();
   await prisma.documentFile.deleteMany();
+  await prisma.requirementCriterion.deleteMany();
   await prisma.requirement.deleteMany();
   await prisma.theme.deleteMany();
   await prisma.principle.deleteMany();
@@ -113,9 +116,27 @@ async function main() {
     requirementTotal++;
   }
 
+  const requirementIdByCode = new Map(
+    (await prisma.requirement.findMany({ select: { id: true, code: true } })).map((r) => [r.code, r.id])
+  );
+  for (const c of CRITERIA) {
+    const requirementId = requirementIdByCode.get(c.requirementCode);
+    if (!requirementId) throw new Error(`Requisito ${c.requirementCode} não encontrado para o critério ${c.label}`);
+    await prisma.requirementCriterion.create({
+      data: {
+        id: `crit_${c.requirementCode}_${c.label}`,
+        requirementId,
+        label: c.label,
+        text: c.text,
+        textPt: c.textPt ?? null,
+        examplesPt: c.examplesPt ?? null,
+      },
+    });
+  }
+
   console.log(
     `Seed concluído: ${TOPICS.length} tópicos, ${THEMES.length} princípios/temas, ` +
-      `${requirementTotal} requisitos oficiais do GISTM.`
+      `${requirementTotal} requisitos oficiais do GISTM, ${CRITERIA.length} critérios.`
   );
 }
 

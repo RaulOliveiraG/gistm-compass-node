@@ -43,10 +43,13 @@ export async function computeTechnicalDashboard(installationId: string, cycleId?
         auditLogs: { orderBy: { createdAt: "desc" }, take: 5 },
       },
     }),
-    prisma.documentFile.findMany({
-      where: { installationId: installation.id },
-      select: { title: true, extractedText: true },
-    }),
+    // Só o começo de cada documento: a dica de "documento faltante" busca
+    // termos do requisito, e o texto inteiro de centenas de documentos pesava
+    // demais nesta página.
+    prisma.$queryRaw<{ title: string; extractedText: string | null }[]>`
+      SELECT title, left("extractedText", 60000) AS "extractedText"
+      FROM "DocumentFile"
+      WHERE "installationId" = ${installation.id}`,
   ]);
 
   const assessmentByRequirement = new Map(assessments.map((a) => [a.requirementId, a]));

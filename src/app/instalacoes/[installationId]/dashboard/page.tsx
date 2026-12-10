@@ -260,6 +260,7 @@ export default async function DashboardPage({
                       alta={report.criticalityCounts.alta}
                       media={report.criticalityCounts.media}
                       baixa={report.criticalityCounts.baixa}
+                      lang={lang}
                     />
                   </div>
                 )}
@@ -288,7 +289,7 @@ export default async function DashboardPage({
         <Card>
           <CardHeader
             title={lang === "en" ? "Map of the 77 requirements" : "Mapa dos 77 requisitos"}
-            action={<span className="hidden sm:block"><StatusLegend /></span>}
+            action={<span className="hidden sm:block"><StatusLegend lang={lang} /></span>}
           />
           <div className="overflow-x-auto px-5 py-5">
             <RequirementHeatmap rows={heatRows} />
@@ -344,7 +345,7 @@ export default async function DashboardPage({
                       <Link href={`${base}/requisitos/${g.id}`} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-mineral-50">
                         <span className="w-10 shrink-0 font-mono text-xs text-mineral-500">{g.code}</span>
                         <span className="min-w-0 flex-1 truncate text-mineral-700">{shortTitle(g.code, g.title, lang)}</span>
-                        <ClassificationIcon value={g.classification} validated={!g.preliminary} size={20} />
+                        <ClassificationIcon value={g.classification} validated={!g.preliminary} size={20} lang={lang} />
                         <CritBars value={g.criticality} />
                       </Link>
                     </li>

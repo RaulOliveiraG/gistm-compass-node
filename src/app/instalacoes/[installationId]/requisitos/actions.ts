@@ -5,12 +5,17 @@ import { prisma } from "@/lib/prisma";
 import { getInstallationContext, assertInstallationOwnership } from "@/lib/context";
 import { getOrCreateAssessment } from "@/lib/assessments";
 import { simulateAiReading } from "@/lib/ai-simulator";
-import { generateRealAiAssessment } from "@/lib/ai-evidence";
+import { generateRealAiAssessment, type CriterionResult, type RealAiAssessment } from "@/lib/ai-evidence";
+import { aggregateItems } from "@/lib/assessment-rubric";
+import { criterionNotApplicable, profilePrompt, profileReason } from "@/lib/criterion-applicability";
+import { validatedExamples } from "@/lib/criterion-examples";
+import { resetAiAssessment } from "@/lib/ai-reset";
 import { flash } from "@/lib/flash";
 import { isAutoNotApplicable } from "@/lib/applicability";
 import { analyzeNewDocuments } from "@/lib/incremental-analysis";
 import { auth } from "@/auth";
 import type {
+  Cycle,
   DocumentFile,
   EvidenceRobustness,
   FinalClassification,
@@ -33,13 +38,16 @@ function revalidateRequirement(installationId: string, requirementId: string) {
   revalidatePath("/instalacoes");
 }
 
+type CycleSettings = Pick<Cycle, "id" | "assessmentLanguage" | "informationCutoff">;
+
 async function applyAiSuggestion(
-  requirement: Pick<Requirement, "id" | "code" | "title" | "description" | "expectedEvidence">,
+  requirement: Pick<Requirement, "id" | "code" | "title" | "description" | "descriptionEn" | "expectedEvidence">,
   documents: Pick<DocumentFile, "id" | "title" | "extractedText">[],
   installationId: string,
-  cycleId: string,
+  cycle: CycleSettings,
   useRealAi: boolean
 ): Promise<{ usedRealAi: boolean }> {
+  const cycleId = cycle.id;
   const assessment = await getOrCreateAssessment(requirement.id, installationId, cycleId);
   const suggestion = simulateAiReading(requirement, documents);
 
@@ -66,7 +74,53 @@ async function applyAiSuggestion(
       orderBy: { updatedAt: "desc" },
       select: { content: true },
     });
-    const real = await generateRealAiAssessment(requirement, installationId, prior?.content ?? null);
+    const [criteria, profile] = await Promise.all([
+      prisma.requirementCriterion.findMany({
+        where: { requirementId: requirement.id },
+        orderBy: { label: "asc" },
+        select: { id: true, label: true, text: true, examplesPt: true, examplesEn: true },
+      }),
+      prisma.installation.findUniqueOrThrow({ where: { id: installationId } }),
+    ]);
+    const language = cycle.assessmentLanguage === "pt" ? "pt" : "en";
+    // Critérios que o perfil da estrutura já resolve como "Não se aplica" não
+    // vão para a IA; os demais ela avalia com a documentação.
+    const fixedNa: CriterionResult[] = [];
+    const toAssess = criteria.filter((c) => {
+      const na = criterionNotApplicable(profile, requirement.code, c.label);
+      if (!na) return true;
+      fixedNa.push({
+        criterionId: c.id,
+        label: c.label,
+        classification: "NAO_SE_APLICA",
+        evidence: profileReason(na, language),
+        gap: "-",
+        action: "-",
+      });
+      return false;
+    });
+    const real =
+      toAssess.length === 0 && criteria.length > 0
+        ? allNotApplicable(fixedNa, language)
+        : await generateRealAiAssessment(
+            requirement,
+            toAssess.map((c) => ({ id: c.id, label: c.label, text: c.text, examples: c.examplesEn ?? c.examplesPt })),
+            installationId,
+            {
+            priorAnalysis: prior?.content ?? null,
+            language,
+            informationCutoff: cycle.informationCutoff,
+            profile: profilePrompt(profile),
+            examples: await validatedExamples(profile.organizationId, installationId, toAssess.map((c) => c.id)),
+            }
+          );
+    if (real && fixedNa.length > 0 && real.criteria.length > 0 && toAssess.length > 0) {
+      real.criteria = [...real.criteria, ...fixedNa].sort((a, b) => a.label.localeCompare(b.label));
+      real.classification = aggregateItems(real.criteria.map((c) => c.classification)) ?? real.classification;
+      if (real.classification === "ATENDE_TOTALMENTE" || real.classification === "NAO_SE_APLICA") {
+        real.criticality = "NAO_SE_APLICA";
+      }
+    }
     if (real) {
       classification = real.classification;
       robustness = real.robustness;
@@ -76,6 +130,7 @@ async function applyAiSuggestion(
       justification = real.justification;
       evidences = real.evidences.length > 0 ? real.evidences : suggestion.evidences;
       usedRealAi = true;
+      await saveCriterionSuggestions(assessment.id, real.criteria);
     }
   }
 
@@ -121,6 +176,44 @@ async function applyAiSuggestion(
   return { usedRealAi };
 }
 
+/** Requisito em que todos os critérios são "Não se aplica" pelo perfil: não
+ * precisa de IA. */
+function allNotApplicable(criteria: CriterionResult[], language: "en" | "pt"): RealAiAssessment {
+  return {
+    classification: "NAO_SE_APLICA",
+    robustness: "ROBUSTA",
+    criticality: "NAO_SE_APLICA",
+    infoSufficiency: "SUFICIENTE",
+    confidence: 1,
+    justification:
+      language === "en"
+        ? "All criteria are not applicable given the facility profile. " + criteria[0].evidence
+        : "Nenhum critério se aplica pelo perfil da estrutura. " + criteria[0].evidence,
+    evidences: [],
+    criteria,
+  };
+}
+
+/**
+ * Grava a sugestão da IA para cada critério. Critério já validado por uma
+ * pessoa mantém a decisão final; só a sugestão é atualizada.
+ */
+async function saveCriterionSuggestions(assessmentId: string, criteria: CriterionResult[]) {
+  for (const c of criteria) {
+    const data = {
+      aiClassification: c.classification,
+      aiEvidence: c.evidence,
+      aiGap: c.gap,
+      aiAction: c.action,
+    };
+    await prisma.criterionAssessment.upsert({
+      where: { assessmentId_criterionId: { assessmentId, criterionId: c.criterionId } },
+      create: { assessmentId, criterionId: c.criterionId, ...data },
+      update: data,
+    });
+  }
+}
+
 export async function runAiSimulation(installationId: string, requirementId: string) {
   const { installation, cycle } = await getInstallationContext(installationId);
 
@@ -131,7 +224,7 @@ export async function runAiSimulation(installationId: string, requirementId: str
     where: { installationId: installation.id },
   });
 
-  const { usedRealAi } = await applyAiSuggestion(requirement, documents, installation.id, cycle.id, true);
+  const { usedRealAi } = await applyAiSuggestion(requirement, documents, installation.id, cycle, true);
 
   revalidateRequirement(installation.id, requirementId);
   if (usedRealAi) {
@@ -181,7 +274,7 @@ export async function runAiSimulationForAll(installationId: string) {
     const results = await Promise.all(
       toAnalyze
         .slice(i, i + BATCH)
-        .map((requirement) => applyAiSuggestion(requirement, documents, installation.id, cycle.id, BATCH_REAL_AI))
+        .map((requirement) => applyAiSuggestion(requirement, documents, installation.id, cycle, BATCH_REAL_AI))
     );
     if (BATCH_REAL_AI) fellBack += results.filter((x) => !x.usedRealAi).length;
   }
@@ -400,4 +493,146 @@ export async function removeEvidence(
   await prisma.evidence.delete({ where: { id: evidenceId } });
   revalidatePath(`/instalacoes/${installationId}/requisitos/${requirementId}`);
   await flash("Evidência removida.");
+}
+
+const VALID_CLASSIFICATIONS: ReadonlySet<string> = new Set([
+  "ATENDE_TOTALMENTE",
+  "ATENDE_PARCIALMENTE",
+  "NAO_ATENDE",
+  "NAO_SE_APLICA",
+]);
+
+/**
+ * Valida um critério (a, b, c…): nível, evidência, lacuna e ação ficam como
+ * decisão humana. A classificação do requisito continua sendo validada pela
+ * pessoa; a tela mostra o resultado consolidado dos critérios para apoiar.
+ */
+export async function validateCriterion(formData: FormData) {
+  const installationId = String(formData.get("installationId"));
+  const assessmentId = String(formData.get("assessmentId"));
+  const requirementId = String(formData.get("requirementId"));
+  const criterionId = String(formData.get("criterionId"));
+  const finalClassification = String(formData.get("finalClassification"));
+  const text = (name: string) => String(formData.get(name) ?? "").trim() || "-";
+
+  if (!VALID_CLASSIFICATIONS.has(finalClassification)) {
+    throw new Error("Escolha o nível de conformidade do critério.");
+  }
+
+  await assertInstallationOwnership(installationId);
+  await assertAssessmentBelongsToInstallation(installationId, assessmentId);
+  const [criterion, assessment] = await Promise.all([
+    prisma.requirementCriterion.findUnique({ where: { id: criterionId } }),
+    prisma.assessment.findUnique({ where: { id: assessmentId }, select: { requirementId: true, cycleId: true } }),
+  ]);
+  if (!criterion || !assessment || criterion.requirementId !== requirementId || assessment.requirementId !== requirementId) {
+    throw new Error("Critério não encontrado neste requisito.");
+  }
+  const { cycle, isLatestCycle } = await getInstallationContext(installationId);
+  if (!isLatestCycle || assessment.cycleId !== cycle.id) {
+    throw new Error("Não é possível validar critérios de um ciclo encerrado.");
+  }
+  const session = await auth();
+  const reviewedBy = session?.user?.name ?? session?.user?.email ?? "Revisor técnico";
+
+  const data = {
+    finalClassification: finalClassification as FinalClassification,
+    finalEvidence: text("finalEvidence"),
+    finalGap: text("finalGap"),
+    finalAction: text("finalAction"),
+    status: "VALIDADO" as const,
+    reviewedBy,
+    reviewedAt: new Date(),
+  };
+  await prisma.criterionAssessment.upsert({
+    where: { assessmentId_criterionId: { assessmentId, criterionId } },
+    create: { assessmentId, criterionId, ...data },
+    update: data,
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      assessmentId,
+      actor: reviewedBy,
+      action: "CRITERIO_VALIDADO",
+      note: `Critério ${criterion.label}: ${finalClassification}.`,
+    },
+  });
+
+  revalidateRequirement(installationId, requirementId);
+  await flash(`Critério ${criterion.label} validado.`);
+}
+
+/** Data de corte das informações e idioma da avaliação do ciclo atual. */
+export async function updateCycleSettings(formData: FormData) {
+  const installationId = String(formData.get("installationId"));
+  const { cycle, isLatestCycle } = await getInstallationContext(installationId);
+  if (!isLatestCycle) throw new Error("Não é possível alterar um ciclo encerrado.");
+  const cutoffRaw = String(formData.get("informationCutoff") ?? "").trim();
+  const language = String(formData.get("assessmentLanguage") ?? "en") === "pt" ? "pt" : "en";
+  const cutoff = /^\d{4}-\d{2}-\d{2}$/.test(cutoffRaw) ? new Date(`${cutoffRaw}T00:00:00Z`) : null;
+  await prisma.cycle.update({
+    where: { id: cycle.id },
+    data: { informationCutoff: cutoff, assessmentLanguage: language },
+  });
+  revalidatePath(`/instalacoes/${installationId}/requisitos`);
+  revalidatePath(`/instalacoes/${installationId}/relatorio`);
+  await flash("Configuração do ciclo salva.");
+}
+
+/**
+ * Zera a avaliação da IA de um requisito (no ciclo ativo), para rodar de novo
+ * do zero. A pessoa escolhe se mantém as decisões que já validou.
+ */
+export async function resetRequirementAi(formData: FormData) {
+  const installationId = String(formData.get("installationId"));
+  const requirementId = String(formData.get("requirementId"));
+  if (formData.get("confirm") !== "on") throw new Error("Confirme que quer zerar a avaliação da IA.");
+  const keepValidated = formData.get("keepValidated") === "on";
+
+  const { cycle, isLatestCycle } = await getInstallationContext(installationId);
+  if (!isLatestCycle) throw new Error("Não é possível zerar a avaliação de um ciclo encerrado.");
+  const session = await auth();
+  const actor = session?.user?.name ?? session?.user?.email ?? "Revisor técnico";
+
+  const { reset, kept } = await resetAiAssessment({
+    installationId,
+    cycleId: cycle.id,
+    requirementIds: [requirementId],
+    keepValidated,
+    actor,
+  });
+  revalidateRequirement(installationId, requirementId);
+  revalidatePath(`/instalacoes/${installationId}/dashboard`);
+  revalidatePath(`/instalacoes/${installationId}/relatorio`);
+  await flash(
+    kept > 0
+      ? "Sugestão da IA apagada. A decisão validada foi mantida."
+      : reset > 0
+        ? "Avaliação da IA zerada. Rode a análise de novo quando quiser."
+        : "Não havia avaliação para zerar."
+  );
+}
+
+/**
+ * Zera a avaliação da IA da estrutura inteira (ciclo ativo). Só administrador.
+ */
+export async function resetInstallationAi(formData: FormData) {
+  const installationId = String(formData.get("installationId"));
+  if (formData.get("confirm") !== "on") throw new Error("Confirme que quer zerar a avaliação da IA.");
+  const keepValidated = formData.get("keepValidated") === "on";
+
+  const session = await auth();
+  if (session?.user?.role !== "ADMIN") throw new Error("Só um administrador pode zerar a avaliação da estrutura inteira.");
+  const { cycle, isLatestCycle } = await getInstallationContext(installationId);
+  if (!isLatestCycle) throw new Error("Não é possível zerar a avaliação de um ciclo encerrado.");
+  const actor = session.user.name ?? session.user.email ?? "Administrador";
+
+  const { reset, kept } = await resetAiAssessment({ installationId, cycleId: cycle.id, keepValidated, actor });
+  revalidatePath(`/instalacoes/${installationId}`, "layout");
+  await flash(
+    kept > 0
+      ? `Avaliação da IA zerada em ${reset} requisito(s); ${kept} decisão(ões) validada(s) mantida(s).`
+      : `Avaliação da IA zerada em ${reset} requisito(s).`
+  );
 }

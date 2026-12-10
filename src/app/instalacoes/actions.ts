@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { withOrgContext } from "@/lib/tenant-db";
 import { flash } from "@/lib/flash";
-import { applyAutomaticNotApplicable } from "@/lib/applicability";
+import { applyAutomaticNotApplicable, applyCriterionNotApplicable } from "@/lib/applicability";
 import type { InstallationPhase } from "@prisma/client";
 
 const PHASES = ["NOVA", "EM_CONSTRUCAO", "OPERACAO", "INATIVA", "FECHAMENTO"] as const;
@@ -42,6 +42,11 @@ function readInstallationForm(formData: FormData) {
     constructionMethod: CONSTRUCTION_METHODS.includes(text("constructionMethod")) ? text("constructionMethod") : null,
     gistmConsequence: GISTM_CLASSES.includes(text("gistmConsequence")) ? text("gistmConsequence") : null,
     zasCommunity: yesNo(text("zasCommunity")),
+    plannedExpansion: yesNo(text("plannedExpansion")),
+    indigenousPeople: yesNo(text("indigenousPeople")),
+    credibleFlowFailure: yesNo(text("credibleFlowFailure")),
+    catastrophicFailure: yesNo(text("catastrophicFailure")),
+    eorInHouse: yesNo(text("eorInHouse")),
   };
 }
 
@@ -66,11 +71,12 @@ export async function createInstallation(formData: FormData) {
   });
 
   const autoNsa = await applyAutomaticNotApplicable(installation.id, data.phase);
+  const autoCriteria = await applyCriterionNotApplicable(installation.id);
 
   revalidatePath("/instalacoes");
   await flash(
-    autoNsa > 0
-      ? `Estrutura cadastrada. ${autoNsa} requisito(s) marcados como "Não se aplica" para revisão.`
+    autoNsa + autoCriteria > 0
+      ? `Estrutura cadastrada. ${autoNsa} requisito(s) e ${autoCriteria} critério(s) marcados como "Não se aplica" pelo perfil, para revisão.`
       : "Estrutura cadastrada."
   );
   redirect(`/instalacoes/${installation.id}/dashboard`);
@@ -95,6 +101,8 @@ export async function updateInstallation(installationId: string, formData: FormD
     const n = await applyAutomaticNotApplicable(installationId, data.phase);
     if (n > 0) note = ` ${n} requisito(s) atualizados pela regra de "Não se aplica".`;
   }
+  const nc = await applyCriterionNotApplicable(installationId);
+  if (nc > 0) note += ` ${nc} critério(s) atualizados pelo perfil GISTM.`;
 
   revalidatePath(`/instalacoes/${installationId}`, "layout");
   revalidatePath("/instalacoes");
@@ -134,6 +142,7 @@ export async function deleteInstallation(installationId: string) {
     await tx.actionComment.deleteMany({ where: { actionId: { in: actionIds } } });
     await tx.actionLog.deleteMany({ where: { actionId: { in: actionIds } } });
     await tx.comment.deleteMany({ where: { assessmentId: { in: assessmentIds } } });
+    await tx.criterionAssessment.deleteMany({ where: { assessmentId: { in: assessmentIds } } });
     await tx.assessmentRevision.deleteMany({ where: { assessmentId: { in: assessmentIds } } });
     await tx.auditLog.deleteMany({ where: { assessmentId: { in: assessmentIds } } });
     await tx.action.deleteMany({ where: { assessmentId: { in: assessmentIds } } });

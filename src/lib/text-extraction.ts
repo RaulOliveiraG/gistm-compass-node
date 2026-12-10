@@ -9,7 +9,12 @@ const TEXT_EXTENSIONS = new Set([".txt", ".md"]);
 // o documento inteiro antes de truncar (pdf-parse não tem como "parar
 // cedo"), então esse aumento não pesa no tempo de extração — só no
 // tamanho do texto guardado.
-const MAX_CHARS = 200_000;
+//
+// Subiu para 500 mil (~250 páginas): relatórios de projeto e estudos de
+// viabilidade com anexos passavam de 200k e eram cortados no meio. A IA lê o
+// texto em páginas de 20k, e as telas não carregam o texto (omit), então o
+// tamanho guardado não pesa nas listagens.
+const MAX_CHARS = 500_000;
 
 /**
  * Extrai texto plano de um arquivo para alimentar a busca e o simulador de
@@ -62,8 +67,15 @@ export async function extractText(buffer: Buffer, ext: string): Promise<string |
       const parser = new PDFParse({ data: buffer, CanvasFactory });
       try {
         const result = await parser.getText();
-        const text = result.text.trim();
-        return text ? text.slice(0, MAX_CHARS) : null;
+        // Marca o número de cada página ("[p. 12]") para a IA poder citar a
+        // página da evidência, como numa Gap Analysis.
+        const text = (
+          result.pages?.length
+            ? result.pages.map((pg) => `[p. ${pg.num}]\n${pg.text}`).join("\n\n")
+            : result.text
+        ).trim();
+        const hasContent = text.replace(/\[p\. \d+\]/g, "").trim().length > 0;
+        return hasContent ? text.slice(0, MAX_CHARS) : null;
       } finally {
         await parser.destroy();
       }

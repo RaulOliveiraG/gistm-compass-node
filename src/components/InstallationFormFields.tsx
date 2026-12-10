@@ -3,7 +3,7 @@ import { PHASE_LABELS } from "@/lib/applicability";
 import { InfoTip } from "@/components/InfoTip";
 
 /**
- * Campos do cadastro da estrutura (itens 10, 11 e 12), em três etapas
+ * Campos do cadastro da estrutura (itens 10, 11 e 12), em etapas
  * numeradas. Usado na criação (lista de estruturas) e na edição
  * (aba "Dados da estrutura").
  */
@@ -158,6 +158,31 @@ export function InstallationFormFields({
           </Field>
           <Field label={en ? "Community in the ZAS?" : "Comunidade na ZAS?"}>
             <YesNo name="zasCommunity" value={v?.zasCommunity} lang={lang} />
+          </Field>
+        </div>
+      </Step>
+
+      <Step n={5} title={en ? "GISTM profile" : "Perfil GISTM"}>
+        <p className="mb-3 text-xs text-mineral-500">
+          {en
+            ? "Defines which GISTM criteria apply to this structure (e.g. requirements only for new facilities, after a failure, or by consequence class). Leave \"Not informed\" if unsure: the AI then decides from the documents."
+            : "Define quais critérios do GISTM se aplicam a esta estrutura (ex.: requisitos só para estruturas novas, só após ruptura ou por classe de consequência). Deixe \"Não informado\" se não souber: a IA decide pela documentação."}
+        </p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Field label={en ? "Raise or expansion planned or under way?" : "Alteamento ou ampliação previsto ou em execução?"}>
+            <YesNo name="plannedExpansion" value={v?.plannedExpansion} lang={lang} />
+          </Field>
+          <Field label={en ? "Indigenous or tribal people potentially affected?" : "Povos indígenas ou tribais potencialmente afetados?"}>
+            <YesNo name="indigenousPeople" value={v?.indigenousPeople} lang={lang} />
+          </Field>
+          <Field label={en ? "Credible flow failure scenario?" : "Cenário plausível de ruptura com fluxo?"}>
+            <YesNo name="credibleFlowFailure" value={v?.credibleFlowFailure} lang={lang} />
+          </Field>
+          <Field label={en ? "Has a catastrophic failure occurred?" : "Já houve ruptura catastrófica?"}>
+            <YesNo name="catastrophicFailure" value={v?.catastrophicFailure} lang={lang} />
+          </Field>
+          <Field label={en ? "EoR is an in-house employee?" : "O EoR é do quadro do Operador?"}>
+            <YesNo name="eorInHouse" value={v?.eorInHouse} lang={lang} />
           </Field>
         </div>
       </Step>

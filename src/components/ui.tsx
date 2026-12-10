@@ -145,22 +145,34 @@ const CLASSIFICATION_STYLES: Record<FinalClassification, string> = {
   NAO_SE_APLICA: "bg-mineral-100 text-mineral-500 ring-1 ring-inset ring-mineral-200",
 };
 
-const CLASSIFICATION_TEXT: Record<FinalClassification, string> = {
-  ATENDE_TOTALMENTE: "Atende totalmente",
-  ATENDE_PARCIALMENTE: "Atende parcialmente",
-  NAO_ATENDE: "Não atende",
-  NAO_SE_APLICA: "Não se aplica",
+type Lang = "pt" | "en";
+
+const CLASSIFICATION_TEXT: Record<Lang, Record<FinalClassification, string>> = {
+  pt: {
+    ATENDE_TOTALMENTE: "Atende totalmente",
+    ATENDE_PARCIALMENTE: "Atende parcialmente",
+    NAO_ATENDE: "Não atende",
+    NAO_SE_APLICA: "Não se aplica",
+  },
+  en: {
+    ATENDE_TOTALMENTE: "Meets",
+    ATENDE_PARCIALMENTE: "Partially meets",
+    NAO_ATENDE: "Does not meet",
+    NAO_SE_APLICA: "Not applicable",
+  },
 };
 
 export function ClassificationBadge({
   value,
+  lang = "pt",
 }: {
   value: FinalClassification | null | undefined;
+  lang?: Lang;
 }) {
   if (!value) {
     return (
       <span className="inline-flex items-center rounded-full bg-mineral-100 px-2.5 py-1 text-xs font-medium text-mineral-500 ring-1 ring-inset ring-mineral-200">
-        Não avaliado
+        {lang === "en" ? "Not assessed" : "Não avaliado"}
       </span>
     );
   }
@@ -171,27 +183,27 @@ export function ClassificationBadge({
         CLASSIFICATION_STYLES[value]
       )}
     >
-      {CLASSIFICATION_TEXT[value]}
+      {CLASSIFICATION_TEXT[lang][value]}
     </span>
   );
 }
 
-const ROBUSTNESS_TEXT: Record<EvidenceRobustness, string> = {
-  ROBUSTA: "Robusta",
-  PARCIAL: "Parcial",
-  FRACA: "Fraca",
-  AUSENTE: "Ausente",
+const ROBUSTNESS_TEXT: Record<Lang, Record<EvidenceRobustness, string>> = {
+  pt: { ROBUSTA: "Robusta", PARCIAL: "Parcial", FRACA: "Fraca", AUSENTE: "Ausente" },
+  en: { ROBUSTA: "Robust", PARCIAL: "Partial", FRACA: "Weak", AUSENTE: "Absent" },
 };
 
 export function RobustnessBadge({
   value,
+  lang = "pt",
 }: {
   value: EvidenceRobustness | null | undefined;
+  lang?: Lang;
 }) {
   if (!value) return <span className="text-xs text-mineral-500">—</span>;
   return (
     <span className="inline-flex items-center rounded-full bg-mineral-100 px-2.5 py-1 text-xs font-medium text-mineral-600 ring-1 ring-inset ring-mineral-200">
-      {ROBUSTNESS_TEXT[value]}
+      {ROBUSTNESS_TEXT[lang][value]}
     </span>
   );
 }
@@ -203,17 +215,17 @@ const CRITICALITY_STYLES: Record<GapCriticality, string> = {
   NAO_SE_APLICA: "bg-mineral-100 text-mineral-500 ring-1 ring-inset ring-mineral-200",
 };
 
-const CRITICALITY_TEXT: Record<GapCriticality, string> = {
-  ALTA: "Criticidade alta",
-  MEDIA: "Criticidade média",
-  BAIXA: "Criticidade baixa",
-  NAO_SE_APLICA: "Sem gap",
+const CRITICALITY_TEXT: Record<Lang, Record<GapCriticality, string>> = {
+  pt: { ALTA: "Criticidade alta", MEDIA: "Criticidade média", BAIXA: "Criticidade baixa", NAO_SE_APLICA: "Sem gap" },
+  en: { ALTA: "High criticality", MEDIA: "Medium criticality", BAIXA: "Low criticality", NAO_SE_APLICA: "No gap" },
 };
 
 export function CriticalityBadge({
   value,
+  lang = "pt",
 }: {
   value: GapCriticality | null | undefined;
+  lang?: Lang;
 }) {
   if (!value) return <span className="text-xs text-mineral-500">—</span>;
   return (
@@ -223,20 +235,22 @@ export function CriticalityBadge({
         CRITICALITY_STYLES[value]
       )}
     >
-      {CRITICALITY_TEXT[value]}
+      {CRITICALITY_TEXT[lang][value]}
     </span>
   );
 }
 
-const INFO_SUFFICIENCY_TEXT: Record<InfoSufficiency, string> = {
-  SUFICIENTE: "Informação suficiente",
-  INSUFICIENTE: "Informação insuficiente",
+const INFO_SUFFICIENCY_TEXT: Record<Lang, Record<InfoSufficiency, string>> = {
+  pt: { SUFICIENTE: "Informação suficiente", INSUFICIENTE: "Informação insuficiente" },
+  en: { SUFICIENTE: "Sufficient information", INSUFICIENTE: "Insufficient information" },
 };
 
 export function InfoSufficiencyBadge({
   value,
+  lang = "pt",
 }: {
   value: InfoSufficiency | null | undefined;
+  lang?: Lang;
 }) {
   if (!value) return <span className="text-xs text-mineral-500">—</span>;
   const style =
@@ -245,7 +259,7 @@ export function InfoSufficiencyBadge({
       : "bg-mineral-100 text-mineral-600 ring-1 ring-inset ring-mineral-200";
   return (
     <span className={clsx("inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium", style)}>
-      {INFO_SUFFICIENCY_TEXT[value]}
+      {INFO_SUFFICIENCY_TEXT[lang][value]}
     </span>
   );
 }

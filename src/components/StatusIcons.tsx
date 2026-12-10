@@ -10,13 +10,26 @@ import type { FinalClassification, GapCriticality } from "@prisma/client";
  * - Ícone vazado (contorno tracejado) = sugestão da IA ainda não validada.
  */
 
-export const CLASSIFICATION_LABEL: Record<FinalClassification | "NAO_AVALIADO", string> = {
-  ATENDE_TOTALMENTE: "Atende",
-  ATENDE_PARCIALMENTE: "Atende parcialmente",
-  NAO_ATENDE: "Não atende",
-  NAO_SE_APLICA: "Não se aplica",
-  NAO_AVALIADO: "Sem análise",
+type Lang = "pt" | "en";
+
+export const CLASSIFICATION_LABELS: Record<Lang, Record<FinalClassification | "NAO_AVALIADO", string>> = {
+  pt: {
+    ATENDE_TOTALMENTE: "Atende",
+    ATENDE_PARCIALMENTE: "Atende parcialmente",
+    NAO_ATENDE: "Não atende",
+    NAO_SE_APLICA: "Não se aplica",
+    NAO_AVALIADO: "Sem análise",
+  },
+  en: {
+    ATENDE_TOTALMENTE: "Meets",
+    ATENDE_PARCIALMENTE: "Partially meets",
+    NAO_ATENDE: "Does not meet",
+    NAO_SE_APLICA: "Not applicable",
+    NAO_AVALIADO: "Not analyzed",
+  },
 };
+/** Mantido para quem ainda importa só o português. */
+export const CLASSIFICATION_LABEL = CLASSIFICATION_LABELS.pt;
 
 const FILLED: Record<FinalClassification, string> = {
   ATENDE_TOTALMENTE: "bg-state-ok text-white",
@@ -51,14 +64,17 @@ export function ClassificationIcon({
   value,
   validated = true,
   size = 24,
+  lang = "pt",
 }: {
   value: FinalClassification | null | undefined;
   validated?: boolean;
   size?: number;
+  lang?: Lang;
 }) {
+  const labels = CLASSIFICATION_LABELS[lang];
   const label = value
-    ? `${CLASSIFICATION_LABEL[value]}${validated ? "" : " — sugestão da IA"}`
-    : CLASSIFICATION_LABEL.NAO_AVALIADO;
+    ? `${labels[value]}${validated ? "" : lang === "en" ? " — AI suggestion" : " — sugestão da IA"}`
+    : labels.NAO_AVALIADO;
   return (
     <span
       title={label}
@@ -86,29 +102,30 @@ const CRIT_COLOR: Record<GapCriticality, string> = {
   BAIXA: "bg-state-ok",
   NAO_SE_APLICA: "bg-mineral-200",
 };
-export const CRITICALITY_LABEL: Record<GapCriticality, string> = {
-  ALTA: "Criticidade alta",
-  MEDIA: "Criticidade média",
-  BAIXA: "Criticidade baixa",
-  NAO_SE_APLICA: "Sem gap",
+export const CRITICALITY_LABELS: Record<Lang, Record<GapCriticality, string>> = {
+  pt: { ALTA: "Criticidade alta", MEDIA: "Criticidade média", BAIXA: "Criticidade baixa", NAO_SE_APLICA: "Sem gap" },
+  en: { ALTA: "High criticality", MEDIA: "Medium criticality", BAIXA: "Low criticality", NAO_SE_APLICA: "No gap" },
 };
+export const CRITICALITY_LABEL = CRITICALITY_LABELS.pt;
 
 /** Criticidade como barrinhas de sinal: 3 = alta, 2 = média, 1 = baixa. */
 export function CriticalityBars({
   value,
   muted = false,
+  lang = "pt",
 }: {
   value: GapCriticality | null | undefined;
   /** Barras em marinho: o nível vem da quantidade de barras, sem somar mais cor à lista. */
   muted?: boolean;
+  lang?: Lang;
 }) {
   if (!value || value === "NAO_SE_APLICA") return <span className="inline-block w-[18px]" aria-hidden />;
   const level = CRIT_LEVEL[value];
   return (
     <span
       role="img"
-      aria-label={CRITICALITY_LABEL[value]}
-      title={CRITICALITY_LABEL[value]}
+      aria-label={CRITICALITY_LABELS[lang][value]}
+      title={CRITICALITY_LABELS[lang][value]}
       className="inline-flex h-4 w-[18px] shrink-0 items-end gap-[2px]"
     >
       {[1, 2, 3].map((i) => (
@@ -123,18 +140,19 @@ export function CriticalityBars({
 }
 
 /** Legenda única dos ícones, aparece uma vez por tela. */
-export function StatusLegend() {
+export function StatusLegend({ lang = "pt" }: { lang?: Lang }) {
   const item = "inline-flex items-center gap-1.5";
+  const en = lang === "en";
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-mineral-500">
-      <span className={item}><ClassificationIcon value="ATENDE_TOTALMENTE" size={16} /> Atende</span>
-      <span className={item}><ClassificationIcon value="ATENDE_PARCIALMENTE" size={16} /> Parcial</span>
-      <span className={item}><ClassificationIcon value="NAO_ATENDE" size={16} /> Não atende</span>
-      <span className={item}><ClassificationIcon value="NAO_SE_APLICA" size={16} /> Não se aplica</span>
+      <span className={item}><ClassificationIcon value="ATENDE_TOTALMENTE" size={16} lang={lang} /> {en ? "Meets" : "Atende"}</span>
+      <span className={item}><ClassificationIcon value="ATENDE_PARCIALMENTE" size={16} lang={lang} /> {en ? "Partial" : "Parcial"}</span>
+      <span className={item}><ClassificationIcon value="NAO_ATENDE" size={16} lang={lang} /> {en ? "Does not meet" : "Não atende"}</span>
+      <span className={item}><ClassificationIcon value="NAO_SE_APLICA" size={16} lang={lang} /> {en ? "Not applicable" : "Não se aplica"}</span>
       <span className="h-3 w-px bg-mineral-200" />
-      <span className={item}><ClassificationIcon value="ATENDE_TOTALMENTE" validated={false} size={16} /> Sugestão da IA (não validada)</span>
+      <span className={item}><ClassificationIcon value="ATENDE_TOTALMENTE" validated={false} size={16} lang={lang} /> {en ? "AI suggestion (not validated)" : "Sugestão da IA (não validada)"}</span>
       <span className="h-3 w-px bg-mineral-200" />
-      <span className={item}><CriticalityBars value="ALTA" muted /> Criticidade</span>
+      <span className={item}><CriticalityBars value="ALTA" muted lang={lang} /> {en ? "Criticality" : "Criticidade"}</span>
     </div>
   );
 }

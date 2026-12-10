@@ -62,15 +62,34 @@ export default async function DocumentosPage({
   const q = typeof sp.q === "string" ? sp.q : "";
   const { installation } = await getInstallationContext(installationId);
 
-  const allDocuments = await prisma.documentFile.findMany({
-    where: { installationId: installation.id },
-    orderBy: { uploadedAt: "desc" },
-    include: {
-      _count: { select: { evidences: true } },
-      previousVersion: { select: { id: true, title: true } },
-      nextVersions: { select: { id: true, title: true } },
-    },
-  });
+  // O texto extraído não é carregado: com centenas de documentos isso
+  // passava de centenas de MB por requisição e derrubava o servidor. A busca
+  // no conteúdo e o aviso "sem texto" são consultas próprias no banco.
+  const query = q.trim().toLowerCase();
+  const [allDocuments, withoutTextRows, contentMatchRows] = await Promise.all([
+    prisma.documentFile.findMany({
+      where: { installationId: installation.id },
+      orderBy: { uploadedAt: "desc" },
+      omit: { extractedText: true },
+      include: {
+        _count: { select: { evidences: true } },
+        previousVersion: { select: { id: true, title: true } },
+        nextVersions: { select: { id: true, title: true } },
+      },
+    }),
+    prisma.documentFile.findMany({
+      where: { installationId: installation.id, OR: [{ extractedText: null }, { extractedText: "" }] },
+      select: { id: true },
+    }),
+    query
+      ? prisma.documentFile.findMany({
+          where: { installationId: installation.id, extractedText: { contains: query, mode: "insensitive" } },
+          select: { id: true },
+        })
+      : Promise.resolve([] as { id: string }[]),
+  ]);
+  const withoutText = new Set(withoutTextRows.map((d) => d.id));
+  const contentMatches = new Set(contentMatchRows.map((d) => d.id));
 
   // Opções de filtro derivadas do que existe na base (item 24).
   const yearCounts = new Map<string, number>();
@@ -86,14 +105,12 @@ export default async function DocumentosPage({
 
   const selYears = paramValues(sp, "ano");
   const selExts = paramValues(sp, "ext");
-  const query = q.trim().toLowerCase();
-
   const documents = allDocuments.filter((doc) => {
     const matchesQuery =
       !query ||
       doc.title.toLowerCase().includes(query) ||
       doc.fileName.toLowerCase().includes(query) ||
-      (doc.extractedText ?? "").toLowerCase().includes(query);
+      contentMatches.has(doc.id);
     const matchesYear = selYears.length === 0 || selYears.includes(String(doc.uploadedAt.getFullYear()));
     const matchesExt = selExts.length === 0 || selExts.includes(fileExtension(doc.fileName) || "sem extensão");
     return matchesQuery && matchesYear && matchesExt;
@@ -232,7 +249,7 @@ export default async function DocumentosPage({
                               {doc._count.evidences}
                             </span>
                           )}
-                          {!doc.extractedText && (
+                          {withoutText.has(doc.id) && (
                             <span className="inline-flex text-mineral-400" title={lang === "en" ? "No text read (the AI uses the name only)" : "Sem texto lido (a IA usa só o nome)"}>
                               <EyeOff size={11} />
                             </span>

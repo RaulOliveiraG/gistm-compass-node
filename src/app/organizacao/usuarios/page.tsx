@@ -53,11 +53,11 @@ export default async function OrganizationUsersPage() {
             </label>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-mineral-600">Email</span>
-              <input type="email" name="email" required className="input" />
+              <input type="email" name="email" required autoComplete="off" className="input" />
             </label>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-mineral-600">Senha provisória</span>
-              <input type="password" name="password" required minLength={8} className="input" />
+              <input type="password" name="password" required minLength={8} autoComplete="new-password" className="input" />
               <span className="mt-1 block text-xs text-mineral-500">Mínimo de 8 caracteres.</span>
             </label>
             <label className="block">
@@ -145,6 +145,7 @@ export default async function OrganizationUsersPage() {
                               type="password"
                               name="newPassword"
                               required
+                              autoComplete="new-password"
                               minLength={8}
                               className="input w-52 text-[11px]"
                             />

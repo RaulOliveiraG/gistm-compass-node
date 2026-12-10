@@ -33,6 +33,10 @@ import { resolveLang } from "@/lib/lang";
 import { shortTitle } from "@/lib/short-titles";
 import { ClassificationIcon, CriticalityBars as CritBars } from "@/components/StatusIcons";
 import { parseRequirement } from "@/lib/requirement-parts";
+import { CriteriaTable } from "@/components/CriteriaTable";
+import { SubmitButton } from "@/components/SubmitButton";
+import { ResetAiForm } from "@/components/ResetAiForm";
+import { loadCriteriaRows } from "@/lib/criteria-assessment";
 import { CriticalityInfo, RobustnessInfo, ClassificationInfo } from "@/components/InfoTip";
 import { isAutoNotApplicable } from "@/lib/applicability";
 
@@ -130,7 +134,10 @@ export default async function RequirementDetailPage({
   const documents = await prisma.documentFile.findMany({
     where: { installationId: installation.id },
     orderBy: { title: "asc" },
+    omit: { extractedText: true },
   });
+
+  const criteriaRows = await loadCriteriaRows(requirement.id, assessment.id);
 
   const canCreateAction =
     isLatestCycle &&
@@ -201,8 +208,9 @@ export default async function RequirementDetailPage({
                 value={assessment.status === "VALIDADO" ? assessment.finalClassification : assessment.aiClassification}
                 validated={assessment.status === "VALIDADO"}
                 size={28}
+                lang={lang}
               />
-              <CritBars value={assessment.status === "VALIDADO" ? assessment.finalCriticality : assessment.aiCriticality} />
+              <CritBars value={assessment.status === "VALIDADO" ? assessment.finalCriticality : assessment.aiCriticality} lang={lang} />
             </div>
           </div>
 
@@ -266,6 +274,20 @@ export default async function RequirementDetailPage({
 
       <div className="content-shell grid grid-cols-1 gap-6 py-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
+          {/* Critérios a, b, c… no formato da Gap Analysis */}
+          <CriteriaTable
+            rows={criteriaRows}
+            lang={lang}
+            installationId={installation.id}
+            requirementId={requirement.id}
+            assessmentId={assessment.id}
+            editable={isLatestCycle}
+          />
+
+          {isLatestCycle && (assessment.aiClassification || criteriaRows.some((r) => r.assessment)) && (
+            <ResetAiForm scope="requirement" installationId={installation.id} requirementId={requirement.id} lang={lang} />
+          )}
+
           {/* Evidências e leitura de IA */}
           <Card>
             <CardHeader
@@ -274,13 +296,15 @@ export default async function RequirementDetailPage({
               action={
                 isLatestCycle && (
                   <form action={runAiSimulation.bind(null, installation.id, requirement.id)}>
-                    <button
-                      type="submit"
+                    {/* Mostra que está processando: a leitura dos documentos leva minutos
+                        e o botão parecia não responder (cliques repetidos). */}
+                    <SubmitButton
+                      pendingLabel={lang === "en" ? "Reading the documents…" : "Lendo os documentos…"}
                       className="flex items-center gap-2 rounded-lg bg-mineral-900 px-3 py-2 text-xs font-medium text-white hover:bg-mineral-700"
                     >
                       <Sparkles size={14} />
                       {assessment.aiClassification ? (lang === "en" ? "Run again" : "Rodar de novo") : lang === "en" ? "Run analysis" : "Rodar análise"}
-                    </button>
+                    </SubmitButton>
                   </form>
                 )
               }
@@ -289,17 +313,17 @@ export default async function RequirementDetailPage({
               {assessment.aiClassification ? (
                 <div className="mb-4 rounded-lg bg-mineral-50 p-4">
                   <div className="mb-2 flex flex-wrap gap-2">
-                    <ClassificationBadge value={assessment.aiClassification} />
-                    <RobustnessBadge value={assessment.aiRobustness} />
-                    <CritBars value={assessment.aiCriticality} />
+                    <ClassificationBadge value={assessment.aiClassification} lang={lang} />
+                    <RobustnessBadge value={assessment.aiRobustness} lang={lang} />
+                    <CritBars value={assessment.aiCriticality} lang={lang} />
                     {assessment.aiInfoSufficiency === "INSUFICIENTE" && (
-                      <InfoSufficiencyBadge value={assessment.aiInfoSufficiency} />
+                      <InfoSufficiencyBadge value={assessment.aiInfoSufficiency} lang={lang} />
                     )}
                   </div>
                   {isAutoNotApplicable(assessment.aiJustification) ? (
                     <p className="text-sm text-mineral-700">{assessment.aiJustification}</p>
                   ) : (
-                    <OneLine text={assessment.aiJustification ?? ""} />
+                    <OneLine text={assessment.aiJustification ?? ""} lang={lang} />
                   )}
                 </div>
               ) : (
@@ -409,10 +433,10 @@ export default async function RequirementDetailPage({
             {!isLatestCycle ? (
               <div className="space-y-3 px-5 py-5 text-sm">
                 <div className="flex flex-wrap gap-2">
-                  <ClassificationBadge value={assessment.finalClassification} />
-                  <RobustnessBadge value={assessment.finalRobustness} />
-                  <CriticalityBadge value={assessment.finalCriticality} />
-                  <InfoSufficiencyBadge value={assessment.finalInfoSufficiency} />
+                  <ClassificationBadge value={assessment.finalClassification} lang={lang} />
+                  <RobustnessBadge value={assessment.finalRobustness} lang={lang} />
+                  <CriticalityBadge value={assessment.finalCriticality} lang={lang} />
+                  <InfoSufficiencyBadge value={assessment.finalInfoSufficiency} lang={lang} />
                 </div>
                 <p className="text-mineral-700">
                   {assessment.finalJustification ?? "Sem justificativa registrada neste ciclo."}
@@ -424,10 +448,10 @@ export default async function RequirementDetailPage({
             {assessment.status === "VALIDADO" && !assessment.reviewFlag && (
               <div className="space-y-3 px-5 pt-5 text-sm">
                 <div className="flex flex-wrap gap-2">
-                  <ClassificationBadge value={assessment.finalClassification} />
-                  <RobustnessBadge value={assessment.finalRobustness} />
-                  <CriticalityBadge value={assessment.finalCriticality} />
-                  <InfoSufficiencyBadge value={assessment.finalInfoSufficiency} />
+                  <ClassificationBadge value={assessment.finalClassification} lang={lang} />
+                  <RobustnessBadge value={assessment.finalRobustness} lang={lang} />
+                  <CriticalityBadge value={assessment.finalCriticality} lang={lang} />
+                  <InfoSufficiencyBadge value={assessment.finalInfoSufficiency} lang={lang} />
                 </div>
                 {assessment.finalJustification && (
                   <p className="leading-relaxed text-mineral-700">{assessment.finalJustification}</p>
@@ -775,8 +799,8 @@ export default async function RequirementDetailPage({
                         </span>
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        <ClassificationBadge value={rev.finalClassification} />
-                        <CriticalityBadge value={rev.finalCriticality} />
+                        <ClassificationBadge value={rev.finalClassification} lang={lang} />
+                        <CriticalityBadge value={rev.finalCriticality} lang={lang} />
                       </div>
                       <p className="mt-1.5 text-mineral-500">
                         {rev.reviewedBy}: {rev.finalJustification}
@@ -861,7 +885,7 @@ function actionLabel(action: string, lang: Lang2): string {
 }
 
 /** Justificativa em uma linha: a conclusão visível, o resto em "ver mais". */
-function OneLine({ text }: { text: string }) {
+function OneLine({ text, lang }: { text: string; lang: Lang2 }) {
   const m = text.match(/^(.+?[.!?])(\s|$)/);
   const first = m ? m[1] : text;
   const rest = text.slice(first.length).trim();
